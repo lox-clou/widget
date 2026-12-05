@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.ScheduleWidget" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/accent_green</item>
+        <item name="android:windowBackground">#1A1A1A</item>
+    </style>
+</resources>
