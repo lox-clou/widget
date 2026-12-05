@@ -59,7 +59,111 @@ class MainActivity : AppCompatActivity() {
             showEditDialog(null)
         }
 
+        findViewById<android.view.View>(R.id.buttonPinWidget).setOnClickListener {
+            pinWidget()
+        }
+
+        findViewById<android.view.View>(R.id.buttonScanPhoto).setOnClickListener {
+            pickPhotoLauncher.launch(
+                androidx.activity.result.PickVisualMediaRequest.Builder()
+                    .setMediaType(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    .build()
+            )
+        }
+
         refreshList()
+    }
+
+    private fun pinWidget() {
+        val appWidgetManager = AppWidgetManager.getInstance(this)
+        val provider = ComponentName(this, ScheduleWidgetProvider::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            if (appWidgetManager.isRequestPinAppWidgetSupported) {
+                appWidgetManager.requestPinAppWidget(provider, null, null)
+            } else {
+                Toast.makeText(
+                    this,
+                    "Лаунчер не поддерживает быстрое добавление. Добавьте виджет вручную: зажмите рабочий стол → Виджеты → Расписание",
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        } else {
+            Toast.makeText(
+                this,
+                "Добавьте виджет вручную: зажмите рабочий стол → Виджеты → Расписание",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private val pickPhotoLauncher = registerForActivityResult(
+        androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scanScheduleFromPhoto(uri)
+        }
+    }
+
+    private fun scanScheduleFromPhoto(uri: android.net.Uri) {
+        Toast.makeText(this, "Распознаю расписание…", Toast.LENGTH_SHORT).show()
+        try {
+            val bitmap = decodeSampledBitmap(uri, 1600)
+            if (bitmap == null) {
+                Toast.makeText(this, "Не удалось открыть фото", Toast.LENGTH_SHORT).show()
+                return
+            }
+            val image = com.google.mlkit.vision.common.InputImage.fromBitmap(bitmap, 0)
+            val recognizer = com.google.mlkit.vision.text.TextRecognition.getClient(
+                com.google.mlkit.vision.text.latin.TextRecognizerOptions.DEFAULT_OPTIONS
+            )
+            recognizer.process(image)
+                .addOnSuccessListener { visionText ->
+                    val lessons = OcrScheduleParser.parse(visionText)
+                    if (lessons.isEmpty()) {
+                        Toast.makeText(
+                            this,
+                            "Не удалось распознать таблицу. Попробуйте более чёткое фото, снятое прямо (без наклона).",
+                            Toast.LENGTH_LONG
+                        ).show()
+                        return@addOnSuccessListener
+                    }
+                    for (l in lessons) {
+                        ScheduleRepository.add(this, l)
+                    }
+                    refreshList()
+                    notifyWidgets()
+                    Toast.makeText(
+                        this,
+                        "Распознано уроков: ${lessons.size}. Проверьте и поправьте при необходимости.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                .addOnFailureListener {
+                    Toast.makeText(this, "Ошибка распознавания: ${it.message}", Toast.LENGTH_LONG).show()
+                }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Ошибка: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun decodeSampledBitmap(uri: android.net.Uri, maxDimension: Int): android.graphics.Bitmap? {
+        val input1 = contentResolver.openInputStream(uri) ?: return null
+        val options = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        android.graphics.BitmapFactory.decodeStream(input1, null, options)
+        input1.close()
+
+        var sampleSize = 1
+        val halfWidth = options.outWidth / 2
+        val halfHeight = options.outHeight / 2
+        while ((halfWidth / sampleSize) >= maxDimension || (halfHeight / sampleSize) >= maxDimension) {
+            sampleSize *= 2
+        }
+
+        val input2 = contentResolver.openInputStream(uri) ?: return null
+        val decodeOptions = android.graphics.BitmapFactory.Options().apply { inSampleSize = sampleSize }
+        val bitmap = android.graphics.BitmapFactory.decodeStream(input2, null, decodeOptions)
+        input2.close()
+        return bitmap
     }
 
     override fun onResume() {
